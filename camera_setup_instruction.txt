@@ -1,0 +1,211 @@
+Setup: 1 camera USB connected and 1 CSI camera (as prototzpe setup)
+
+Create venv:
+cd ~
+mkdir glass_defect
+cd glass_defect
+sudo apt update
+
+sudo apt install -y python3-venv v4l-utils libgtk-3-0 xauth
+
+sudo apt-get update
+sudo apt-get -f install        # equivalente di apt --fix-broken install
+sudo apt-get remove -y gstreamer1.0-packagekit packagekit-tools
+sudo apt-get -f install
+sudo apt-get install -y python3.10-venv v4l-utils libv4l2rds0 libgtk-3-0 xauth
+sudo apt-get install -y python3-venv
+
+Istall PackageKit/GStreamer
+the candidat is: 1.2.5-2ubuntu3
+sudo apt-get install -y packagekit=1.2.5-2ubuntu3 packagekit-tools=1.2.5-2ubuntu3 gstreamer1.0-packagekit
+
+
+Create venv
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip wheel
+pip install opencv-python numpy
+
+Check USB camera (driver of camera USB in Jetson)
+
+lsmod | grep uvc
+sudo modprobe uvcvideo
+dmesg | tail -n 50
+
+check for uvcvideo loaded
+
+Su JetPack 6.2 non espone un device UVC (/dev/video0), quindi cv2.VideoCapture(0) non può funzionare “out-of-the-box”. Sulla tua Xavier NX con JP 5.1 probabilmente avevi una configurazione/quirk diversa (o un bridge a V4L2)
+
+I am using a Kinetic camera!!!
+just for prototytping...
+
+sudo apt update
+sudo apt install -y git build-essential cmake pkg-config libusb-1.0-0-dev \
+                    python3-dev python3-numpy cython3
+
+cd ~
+git clone https://github.com/OpenKinect/libfreenect.git
+cd libfreenect
+mkdir build && cd build
+cmake .. -DBUILD_EXAMPLES=ON
+make -j$(nproc)
+sudo make install
+sudo ldconfig
+
+cd ~/libfreenect
+sudo cp -v platform/linux/udev/51-kinect.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules && sudo udevadm trigger
+
+# per sicurezza aggiorna pip/wheel e numpy nella venv
+python -m pip install --upgrade pip wheel
+pip install --upgrade numpy
+
+# ora installa i wrapper Python del progetto
+cd ~/libfreenect/wrappers/python
+pip install .          # ← questo crea il modulo "freenect" nella venv
+
+pip install cython
+pip install .
+
+source ~/BIG400_insp_cam/glass_defect/.venv/bin/activate
+
+pip uninstall -y cython
+pip install "cython<3"          # installerà 0.29.3x
+
+pip install --upgrade "numpy<2"
+
+cd ~/libfreenect/wrappers/python
+
+# Opzione A (di solito basta):
+pip install .
+# Se ancora fallisce, prova senza build isolation:
+# pip install --no-build-isolation .
+
+python -c "import freenect, numpy as np; print('OK freenect:', freenect); print('OK numpy:', np.__version__)"
+
+
+Update the version of opencv:
+pip uninstall -y opencv-python
+pip install "opencv-python>=4.8,<4.12"   # ad es. 4.10.0.84
+
+check:
+python -c "import cv2, numpy as np; print(cv2.__version__, ' / numpy ', np.__version__)"
+
+import cv2, freenect
+import numpy as np
+
+def get_rgb():
+    frame, _ = freenect.sync_get_video(format=freenect.VIDEO_RGB)
+    if frame is None:
+        return None
+    return cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)  # OpenCV usa BGR
+
+def main():
+    print("Avvio preview... (q per uscire, s per snapshot)")
+    while True:
+        img = get_rgb()
+        if img is None:
+            print("Nessun frame dal Kinect (controlla alimentazione/adattatore).")
+            break
+        cv2.imshow("Kinect v1 RGB", img)
+        k = cv2.waitKey(1) & 0xFF
+        if k == ord('q'):
+            break
+        elif k == ord('s'):
+            cv2.imwrite("snapshot_kinect.jpg", img)
+            print("Salvata snapshot_kinect.jpg")
+    cv2.destroyAllWindows()
+    freenect.sync_stop()
+
+if __name__ == "__main__":
+    main()
+
+cd ~/BIG400_insp_cam/glass_defect
+source .venv/bin/activate
+python kinect_preview.py
+
+
+It should work ;)
+
+
+
+the client should change accordinglz to driver UVC and use VideoCapture(x)
+
+
+--------
+Configuration CSI camera
+look at youtube video JetsonOrinNanoSuperCSICamera
+Pay attention to the cabling! 
+check with:
+ls /dev/video*
+
+run this code:
+#!/usr/bin/env python3
+#############################################################################
+# @file camera-test.py
+# @author suhayl@freenove (support@freenove.com)
+# @brief Buzzer service.
+# @version v1.0.0
+# @date 2023-3-29
+# 
+# @copyright Copyright (c) 2023. Freenove corporation.
+########################################################################
+
+import cv2
+
+def gstreamer_pipeline(
+    capture_width=640,
+    capture_height=480,
+    display_width=640,
+    display_height=480,
+    framerate=30,
+    flip_method=0,
+    ):
+    return (
+        "nvarguscamerasrc ! "
+        "video/x-raw(memory:NVMM), "
+        "width=(int)%d, height=(int)%d, "
+        "format=(string)NV12, framerate=(fraction)%d/1 ! "
+        "nvvidconv flip-method=%d ! "
+        "video/x-raw, width=(int)%d, height=(int)%d, format=(string)BGRx ! "
+        "videoconvert ! "
+        "video/x-raw, format=(string)BGR ! appsink"
+        % (
+            capture_width,
+            capture_height,
+            framerate,
+            flip_method,
+            display_width,
+            display_height,
+        )
+    )
+    
+cap = cv2.VideoCapture(gstreamer_pipeline(flip_method=2), cv2.CAP_GSTREAMER)
+while (cap.isOpened()):
+    
+    ret, frame = cap.read()
+    cv2.imshow('frame', frame)
+    if cv2.waitKey(50) >= 0:
+        break
+
+cap.release()
+cv2.destroyAllWindows()
+
+
+to make it work we need to create a new venv to allow OpenCV version to use GSteamer:
+# dalla cartella del progetto CSI
+python3 -m venv --system-site-packages .venv-csi
+source .venv-csi/bin/activate
+
+# Assicurati di NON avere ruote pip di OpenCV che sovrascrivono quella di sistema
+pip uninstall -y opencv-python opencv-contrib-python opencv-python-headless 2>/dev/null || true
+
+# Verifica che stai usando la build di sistema (deve dire GStreamer: YES)
+python - << 'PY'
+import cv2
+bi = cv2.getBuildInformation()
+print("GStreamer:", "YES" if "GStreamer:                     YES" in bi else "NO")
+print("CUDA:", "YES" if "NVIDIA CUDA:                   YES" in bi else "NO")
+PY
+
+

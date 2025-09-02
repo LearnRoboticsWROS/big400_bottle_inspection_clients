@@ -1,0 +1,36 @@
+SERVER:
+
+sudo docker run -d \
+    --name inference-server \
+    --runtime nvidia \
+    --read-only \
+    -p 9001:9001 \
+    --volume ~/.inference/cache:/tmp:rw \
+    --security-opt="no-new-privileges" \
+    --cap-drop="ALL" \
+    --cap-add="NET_BIND_SERVICE" \
+    roboflow/roboflow-inference-server-jetson-6.0.0:latest
+    
+CLIENT:
+dentro la venv 
+pip install inference-sdk
+
+Solo per la kinetic
+# dentro la .venv
+python -c "import numpy as np; print(np.__version__)"
+pip install --upgrade "numpy<2.0"    # es: 1.26.4
+pip install --force-reinstall --no-cache-dir freenect
+
+run straming_inference_kinetic.py
+
+solo per la csi
+dentro la venv-csi
+pip install inference-sdk
+pip install --upgrade "numpy<2.0"  
+run streamin_inference_csi.py
+
+
+
+
+
+
